@@ -6,7 +6,8 @@ import threading
 
 import numpy as np
 from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, Signal
-from PySide6.QtGui import QAction, QColor, QFont, QImage, QKeySequence
+from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QImage, QKeySequence,
+                           QPainter, QPainterPath, QPen)
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox,
     QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
@@ -19,7 +20,8 @@ from pyqtgraph import Vector
 from . import gcode
 from .mathexpr import HELP
 from .planner import PlanError, build_plan
-from .settings import DEFAULTS, FIELDS, GROUPS, PRESETS, PRINTERS, SCHEMA, complete
+from .settings import (DEFAULTS, FIELDS, GROUPS, PRESETS, PRINTERS, SCHEMA, complete,
+                       easy_expr)
 
 APP = "Blob Studio"
 
@@ -32,6 +34,178 @@ def config_path():
 
 class Bridge(QObject):
     done = Signal(int, object, object, float)   # job id, plan, error, seconds
+
+
+# ---------------- side-profile editor ----------------
+
+class ProfileEditor(QWidget):
+    """Side view of the print. Drag dots to change the radius at each height;
+    double-click to add a dot, right-click to remove one."""
+    changed = Signal(list)
+
+    def __init__(self, points, height=80.0, color="#e8734a", settings=None):
+        super().__init__()
+        self.settings = settings
+        self.pts = [list(map(float, p)) for p in sorted(points)]
+        self.height_mm, self.color = height, color
+        self.drag, self.hover, self.scale = None, None, None
+        self.setMinimumHeight(280)
+        self.setMouseTracking(True)
+        self.setToolTip("Drag dots to shape the side. Double-click to add a dot, "
+                        "right-click a dot to remove it.")
+
+    def set_points(self, points, height=None, color=None):
+        self.pts = [list(map(float, p)) for p in sorted(points)]
+        if height:
+            self.height_mm = height
+        if color:
+            self.color = color
+        self.update()
+
+    # mm <-> pixels: same scale both ways so the side view is true to shape
+    def _frame(self):
+        m = 22
+        if self.scale is None or self.drag is None:
+            rmax = max(30.0, max(r for _, r in self.pts) * 1.25)
+            self.scale = min((self.width() / 2 - m) / rmax,
+                             (self.height() - 2 * m) / max(self.height_mm, 1))
+        return self.width() / 2, self.height() - m, self.scale
+
+    def _to_px(self, t, r):
+        cx, by, k = self._frame()
+        return cx + r * k, by - t * self.height_mm * k
+
+    def _from_px(self, x, y):
+        cx, by, k = self._frame()
+        return (by - y) / (self.height_mm * k), (x - cx) / k
+
+    def _curve(self, t):
+        pts = np.array(self.pts)
+        if len(pts) == 1:
+            return np.full_like(t, pts[0, 1])
+        out = np.interp(t, pts[:, 0], pts[:, 1])
+        for (t0, r0), (t1, r1) in zip(pts, pts[1:]):
+            u = np.clip((t - t0) / max(t1 - t0, 1e-9), 0, 1)
+            seg = r0 + (r1 - r0) * (1 - np.cos(np.pi * u)) / 2
+            out = np.where((t >= t0) & (t <= t1), seg, out)
+        return out
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.fillRect(self.rect(), QColor("#1e2127"))
+        cx, by, k = self._frame()
+        # grid every 10 mm
+        p.setPen(QPen(QColor(255, 255, 255, 28), 1))
+        for mm in range(0, int(self.width() / k) + 10, 10):
+            for x in (cx + mm * k, cx - mm * k):
+                p.drawLine(int(x), 0, int(x), self.height())
+        for mm in range(0, int(self.height_mm) + 10, 10):
+            y = by - mm * k
+            p.drawLine(0, int(y), self.width(), int(y))
+        # silhouette, mirrored
+        t = np.linspace(0, 1, 120)
+        r = self._curve(t)
+        path = QPainterPath()
+        path.moveTo(*self._to_px(0, -r[0]))
+        for ti, ri in zip(t, r):
+            path.lineTo(*self._to_px(ti, ri))
+        for ti, ri in zip(t[::-1], r[::-1]):
+            path.lineTo(*self._to_px(ti, -ri))
+        path.closeSubpath()
+        col = QColor(self.color)
+        fill = QColor(col)
+        fill.setAlpha(90)
+        p.setBrush(QBrush(fill))
+        p.setPen(QPen(col, 2))
+        p.drawPath(path)
+        p.setPen(QPen(QColor(255, 255, 255, 60), 1, Qt.DashLine))
+        p.drawLine(int(cx), 0, int(cx), self.height())
+        if self.settings:  # red where the side leans out or in too fast per layer
+            st = self.settings
+            # same rule as the planner: nearest blob below within this distance,
+            # part of which is used up by the half-blob brick stagger
+            reach = max(st["max_step"] / 100 * st["width"], 0.55 * st["spacing"])
+            along = st["spacing"] / 2 if st["stagger"] else 0.0
+            limit = (max(reach ** 2 - along ** 2, 0) ** 0.5) / st["layer_h"]  # mm per mm
+            dr = np.abs(np.diff(r)) / (np.diff(t) * self.height_mm)
+            p.setPen(QPen(QColor("#ff4d4d"), 4))
+            for j in np.nonzero(dr > limit)[0]:
+                for sign in (1, -1):
+                    x0, y0 = self._to_px(t[j], sign * r[j])
+                    x1, y1 = self._to_px(t[j + 1], sign * r[j + 1])
+                    p.drawLine(int(x0), int(y0), int(x1), int(y1))
+        # dots
+        for i, (ti, ri) in enumerate(self.pts):
+            x, y = self._to_px(ti, ri)
+            big = i in (self.drag, self.hover)
+            p.setPen(QPen(QColor("white"), 2))
+            p.setBrush(QBrush(col if not big else QColor("white")))
+            rad = 7 if big else 5
+            p.drawEllipse(int(x - rad), int(y - rad), 2 * rad, 2 * rad)
+            if big:
+                p.drawText(int(x + 10), int(y - 8),
+                           f"r {ri:.1f} mm at {ti * self.height_mm:.0f} mm")
+        p.setPen(QColor(255, 255, 255, 150))
+        p.drawText(6, 14, f"Side view · {self.height_mm:.0f} mm tall · grid 10 mm")
+        p.end()
+
+    def _hit(self, pos):
+        best, bd = None, 12.0
+        for i, (t, r) in enumerate(self.pts):
+            x, y = self._to_px(t, r)
+            d = ((x - pos.x()) ** 2 + (y - pos.y()) ** 2) ** 0.5
+            if d < bd:
+                best, bd = i, d
+        return best
+
+    def mousePressEvent(self, e):
+        i = self._hit(e.position())
+        if e.button() == Qt.RightButton and i is not None and 0 < i < len(self.pts) - 1:
+            del self.pts[i]
+            self.hover = None
+            self.update()
+            self.changed.emit([list(p) for p in self.pts])
+        elif e.button() == Qt.LeftButton and i is not None:
+            self._frame()
+            self.drag = i
+
+    def mouseMoveEvent(self, e):
+        if self.drag is None:
+            h = self._hit(e.position())
+            if h != self.hover:
+                self.hover = h
+                self.update()
+            return
+        t, r = self._from_px(e.position().x(), e.position().y())
+        i, n = self.drag, len(self.pts)
+        if i == 0:
+            t = 0.0
+        elif i == n - 1:
+            t = 1.0
+        else:
+            t = min(max(t, self.pts[i - 1][0] + 0.02), self.pts[i + 1][0] - 0.02)
+        self.pts[i] = [round(t, 4), round(min(max(r, 2.0), 120.0), 1)]
+        self.update()
+        self.changed.emit([list(p) for p in self.pts])
+
+    def mouseReleaseEvent(self, e):
+        if self.drag is not None:
+            self.drag = None
+            self.scale = None
+            self.update()
+
+    def mouseDoubleClickEvent(self, e):
+        t, r = self._from_px(e.position().x(), e.position().y())
+        if 0.02 < t < 0.98 and self._hit(e.position()) is None:
+            self.pts.append([round(t, 4), round(min(max(abs(r), 2.0), 120.0), 1)])
+            self.pts.sort()
+            self.update()
+            self.changed.emit([list(p) for p in self.pts])
+
+    def leaveEvent(self, _):
+        self.hover = None
+        self.update()
 
 
 # ---------------- settings form ----------------
@@ -114,6 +288,20 @@ class SettingsForm(QTabWidget):
             btn.clicked.connect(lambda _=0, k=f.key, e=edit: self._browse(k, e))
             clear.clicked.connect(lambda _=0, e=edit: e.setText(""))
             w.edit = edit
+        elif f.kind == "profile":
+            w = QWidget()
+            lay = QVBoxLayout(w)
+            lay.setContentsMargins(0, 0, 0, 0)
+            ed = ProfileEditor(v, self.s["height"], self.s["color"], self.s)
+            ed.changed.connect(lambda pts, k=f.key: self._set(k, pts))
+            to_formula = QPushButton("Edit as formula…")
+            to_formula.setToolTip("Switch to 'Maths formula' with this shape filled in, "
+                                  "so you can tweak it by hand.")
+            to_formula.clicked.connect(
+                lambda: self.load(dict(self.s, source="math", r_expr=easy_expr(self.s))))
+            lay.addWidget(ed)
+            lay.addWidget(to_formula)
+            w.profile = ed
         elif f.kind == "color":
             w = QPushButton(str(v))
             self._paint_color(w, v)
@@ -149,8 +337,11 @@ class SettingsForm(QTabWidget):
         if self.s.get(key) == value:
             return
         self.s[key] = value
-        if key in ("printer", "source", "fill", "tip", "bambu_temp_override"):
-            self.refresh_visibility()
+        self.refresh_visibility()
+        if key in ("height", "color", "layer_h", "width", "max_step", "spacing",
+                   "stagger") and "profile" in self.widgets:
+            self.widgets["profile"].profile.set_points(self.s["profile"], self.s["height"],
+                                                       self.s["color"])
         self.changed.emit()
 
     def refresh_visibility(self):
@@ -174,6 +365,8 @@ class SettingsForm(QTabWidget):
                 w.setCurrentIndex(max(w.findData(v), 0))
             elif isinstance(w, QLineEdit):
                 w.setText(str(v))
+            elif hasattr(w, "profile"):
+                w.profile.set_points(v, self.s["height"], self.s["color"])
             elif hasattr(w, "edit"):
                 w.edit.blockSignals(True)
                 w.edit.setText(str(v))
@@ -276,7 +469,8 @@ class Preview(QWidget):
         m = self.mesh
         if self.blobs is None:
             self.blobs = gl.GLMeshItem(vertexes=m["verts"][:3], faces=m["faces"][:1],
-                                       smooth=True, glOptions="opaque")
+                                       smooth=True, computeNormals=False,
+                                       glOptions="opaque")
             self.view.addItem(self.blobs)
         upto = self.slider.value()
         k = int(m["layer_end"][upto - 1]) if len(m["layer_end"]) else 0

@@ -2,6 +2,7 @@
 
 The UI builds its controls from SCHEMA, and the planner reads a plain dict.
 """
+import math
 from dataclasses import dataclass, field
 
 
@@ -67,15 +68,37 @@ SCHEMA = [
     Field("color", "Preview colour", "color", "#e8734a", "Printer"),
 
     # ---- Shape ----
-    Field("source", "Shape from", "choice", "math", "Shape",
-          choices=[("math", "Maths (radius formula)"), ("stl", "STL file")]),
+    Field("source", "Shape from", "choice", "easy", "Shape",
+          choices=[("easy", "Shape builder"), ("math", "Maths formula"),
+                   ("stl", "STL file")]),
+    Field("profile", "Side profile", "profile",
+          [[0, 26], [0.4, 34], [0.85, 24], [1, 27]], "Shape",
+          tip="Drag the dots to shape the side. Double-click to add a dot, right-click a "
+              "dot to remove it.", show=lambda s: s["source"] == "easy"),
+    Field("section", "Cross-section", "choice", "round", "Shape",
+          choices=[("round", "Round"), ("polygon", "Polygon"), ("star", "Star"),
+                   ("flower", "Flower"), ("wavy", "Wavy"), ("gear", "Gear")],
+          show=lambda s: s["source"] == "easy"),
+    Field("section_n", "Sides / points", "int", 5, "Shape", 3, 40, 1,
+          show=lambda s: s["source"] == "easy" and s["section"] != "round"),
+    Field("section_depth", "Pattern depth", "float", 12, "Shape", 1, 50, 1, suffix=" %",
+          show=lambda s: s["source"] == "easy" and s["section"] not in ("round", "polygon")),
+    Field("pattern_spiral", "Pattern spiral", "float", 0, "Shape", -1080, 1080, 15,
+          suffix=" °", tip="Turns the pattern this much from bottom to top, so it "
+                           "spirals up the sides.",
+          show=lambda s: s["source"] == "easy" and s["section"] != "round"),
+    Field("ripples", "Ripples up the side", "int", 0, "Shape", 0, 40, 1,
+          tip="Bands that bulge in and out going up.",
+          show=lambda s: s["source"] == "easy"),
+    Field("ripple_depth", "Ripple depth", "float", 5, "Shape", 1, 30, 1, suffix=" %",
+          show=lambda s: s["source"] == "easy" and s["ripples"] > 0),
     Field("r_expr", "Radius formula r =", "expr", "profile(t, 0,26, 0.4,34, 0.85,24, 1,27)",
           "Shape", tip="Radius in mm for each angle and height. Click Help for variables "
                        "and examples.", show=lambda s: s["source"] == "math"),
     Field("R", "Radius R", "float", 25.0, "Shape", 3, 120, 0.5, suffix=" mm",
           tip="Available as R in formulas.", show=lambda s: s["source"] == "math"),
-    Field("height", "Height H", "float", 80.0, "Shape", 1.6, 250, 1, suffix=" mm",
-          show=lambda s: s["source"] == "math"),
+    Field("height", "Height", "float", 80.0, "Shape", 1.6, 250, 1, suffix=" mm",
+          tip="Available as H in formulas.", show=lambda s: s["source"] != "stl"),
     Field("stl_path", "STL file", "file", "", "Shape", show=lambda s: s["source"] == "stl"),
     Field("stl_scale", "Scale", "float", 100.0, "Shape", 1, 2000, 5, suffix=" %",
           show=lambda s: s["source"] == "stl"),
@@ -141,6 +164,30 @@ FIELDS = {f.key: f for f in SCHEMA}
 GROUPS = ["Printer", "Shape", "Blobs", "Motion"]
 
 
+def easy_expr(s):
+    """The shape builder's settings written as a radius formula."""
+    pts = sorted((float(t), float(r)) for t, r in s["profile"])
+    if len(pts) == 1:
+        base = f"{pts[0][1]:g}"
+    else:
+        base = "profile(t, " + ", ".join(f"{t:.4g},{r:.4g}" for t, r in pts) + ")"
+    parts = [base]
+    k, d = s["section_n"], s["section_depth"] / 100
+    a = "theta" if not s["pattern_spiral"] else f"(theta - {math.radians(s['pattern_spiral']):.4g}*t)"
+    sec = {
+        "polygon": f"cos(pi/{k})/cos(mod({a}, 2*pi/{k}) - pi/{k})",
+        "star": f"(1 + {d:.4g}*cos({k}*{a}))",
+        "flower": f"(1 + {d:.4g}*(2*abs(cos({k}*{a}/2)) - 1))",
+        "wavy": f"(1 + {d:.4g}*sin({k}*{a}))",
+        "gear": f"(1 + {d:.4g}*square({k}*{a}))",
+    }.get(s["section"])
+    if sec:
+        parts.append(sec)
+    if s["ripples"]:
+        parts.append(f"(1 + {s['ripple_depth'] / 100:.4g}*sin(2*pi*{s['ripples']}*t))")
+    return "*".join(parts)
+
+
 def complete(settings):
     """Defaults filled in, unknown keys dropped."""
     out = dict(DEFAULTS)
@@ -150,28 +197,32 @@ def complete(settings):
 
 # name -> settings it changes (anything not listed keeps its current value)
 PRESETS = {
-    "Classic vase": dict(source="math", r_expr="profile(t, 0,26, 0.4,34, 0.85,24, 1,27)",
-                         height=80, twist=0, tip=0, fill="shell", size_expr="1"),
-    "Small test ring": dict(source="math", r_expr="R", R=10, height=8, twist=0, tip=0,
-                            fill="shell", size_expr="1"),
-    "Cylinder": dict(source="math", r_expr="R", R=25, height=60, twist=0, tip=0,
-                     size_expr="1"),
-    "Star pot (twisted)": dict(source="math", r_expr="R*(1 + 0.12*cos(5*theta))", R=28,
-                               height=60, twist=1.2, tip=0, size_expr="1"),
-    "Wavy pot": dict(source="math", r_expr="R*(1 + 0.08*sin(6*theta + 4*pi*t))", R=28,
-                     height=60, twist=0, tip=0, size_expr="1"),
-    "Zig-zag tower": dict(source="math", r_expr="R + 3*tri(8*theta)", R=22, height=90,
-                          twist=2, tip=0, size_expr="1"),
-    "Spiky cactus pot": dict(source="math", r_expr="profile(t, 0,24, 0.5,30, 1,28)",
-                             height=60, twist=0, tip=1.4, tip_frac=15, size_expr="1"),
-    "Lattice lampshade": dict(source="math", r_expr="profile(t, 0,45, 1,35)", height=90,
-                              spacing=3.6, twist=0, tip=0, floor_layers=0,
-                              size_expr="1"),
-    "Pebble bowl (random)": dict(source="math", r_expr="profile(t, 0,22, 0.7,33, 1,35)",
+    "Classic vase": dict(source="easy", profile=[[0, 26], [0.4, 34], [0.85, 24], [1, 27]],
+                         height=80),
+    "Small test ring": dict(source="easy", profile=[[0, 10], [1, 10]], height=8),
+    "Cylinder": dict(source="easy", profile=[[0, 25], [1, 25]], height=60),
+    "Star pot (twisted)": dict(source="easy", profile=[[0, 28], [1, 28]], height=60,
+                               section="star", section_n=5, section_depth=12, twist=1.2),
+    "Wavy pot": dict(source="easy", profile=[[0, 28], [1, 28]], height=60, section="wavy",
+                     section_n=6, section_depth=8, pattern_spiral=-120),
+    "Hexagon spiral": dict(source="easy", profile=[[0, 24], [0.5, 30], [1, 26]], height=70,
+                           section="polygon", section_n=6, twist=1.0),
+    "Flower bowl": dict(source="easy", profile=[[0, 22], [0.7, 33], [1, 35]], height=45,
+                        section="flower", section_n=8, section_depth=10, floor_layers=2),
+    "Ripple tower": dict(source="easy", profile=[[0, 22], [1, 22]], height=80, ripples=4,
+                         ripple_depth=6),
+    "Spiky cactus pot": dict(source="easy", profile=[[0, 24], [0.5, 30], [1, 28]],
+                             height=60, tip=1.4, tip_frac=15),
+    "Lattice lampshade": dict(source="easy", profile=[[0, 45], [1, 35]], height=90,
+                              spacing=3.6, floor_layers=0),
+    "Pebble bowl (random)": dict(source="easy", profile=[[0, 22], [0.7, 33], [1, 35]],
                                  height=50, size_expr="0.6 + 0.9*rnd", pos_jitter=0.3,
-                                 twist=0, tip=0, floor_layers=2),
-    "Big-to-small blobs": dict(source="math", r_expr="R", R=26, height=70,
-                               size_expr="1.5 - 0.9*t", twist=0, tip=0),
-    "Bumpy dots": dict(source="math", r_expr="R + 1.5*max(0, sign(hash(floor(theta*8/pi), n) - 0.7))",
-                       R=26, height=60, twist=0, tip=0, size_expr="1"),
+                                 floor_layers=2),
+    "Big-to-small blobs": dict(source="easy", profile=[[0, 26], [1, 26]], height=70,
+                               size_expr="1.5 - 0.9*t"),
+    "Zig-zag tower (formula)": dict(source="math", r_expr="R + 3*tri(8*theta)", R=22,
+                                    height=90, twist=2),
+    "Bumpy dots (formula)": dict(source="math",
+                                 r_expr="R + 1.5*max(0, sign(hash(floor(theta*8/pi), n) - 0.7))",
+                                 R=26, height=60),
 }

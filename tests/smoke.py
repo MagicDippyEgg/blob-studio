@@ -60,7 +60,7 @@ for fill in ("shell", "rings", "solid"):
         run(f"{printer}/STL {fill}", dict(source="stl", stl_path=stl, fill=fill, rings=2, printer=printer))
 run("ender/STL twisted+spikes", dict(source="stl", stl_path=stl, twist=1, tip=1.2, stl_scale=80))
 try:
-    build_plan(dict(r_expr="R*(", printer="ender"))
+    build_plan(dict(source="math", r_expr="R*(", printer="ender"))
     print("BAD  bad formula was accepted"); fails += 1
 except PlanError as e:
     print("OK   bad formula rejected:", e)

@@ -5,7 +5,7 @@ import numpy as np
 
 from . import geometry as geo
 from .mathexpr import compile_expr, ExprError
-from .settings import PRINTERS, complete
+from .settings import PRINTERS, complete, easy_expr
 
 SHAPE_VARS = ["theta", "t", "z", "n", "R", "H"]
 SIZE_VARS = SHAPE_VARS + ["rnd"]
@@ -75,8 +75,8 @@ def _expr(text, names, what):
         raise PlanError(f"{what}: {err}") from None
 
 
-def _math_loops(s, center, nlayers):
-    f = _expr(s["r_expr"], SHAPE_VARS, "Radius formula")
+def _math_loops(s, center, nlayers, text):
+    f = _expr(text, SHAPE_VARS, "Radius formula")
     theta = np.linspace(0, 2 * np.pi, 720, endpoint=False)
     out, clipped = [], False
     for n in range(nlayers):
@@ -156,7 +156,8 @@ def build_plan(settings):
         layer_loops, warnings = _stl_loops(s, center)
     else:
         nlayers = max(int(round(s["height"] / h)), 1)
-        layer_loops, warnings = _math_loops(s, center, nlayers)
+        text = easy_expr(s) if s["source"] == "easy" else s["r_expr"]
+        layer_loops, warnings = _math_loops(s, center, nlayers, text)
     nl = len(layer_loops)
     size_f = _expr(s["size_expr"], SIZE_VARS, "Blob size formula")
     rng = np.random.default_rng(int(s["seed"]))
