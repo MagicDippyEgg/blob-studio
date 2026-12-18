@@ -8,8 +8,8 @@ files for the **Creality Ender 3 V3 SE**, **Bambu Lab A1** and **Bambu Lab X2D**
 - STL fill: hollow shell, shell + inner rings, or solid
 - Blob size formulas, random size/position, twist, spikes, brick stagger, solid floors
 - Every motion setting: flow, rise, pause, retraction, lift, speeds, fan, temperatures
-- Ender: plain `.gcode`. A1: `.gcode` (template-based). X2D: `.gcode.3mf` so the
-  printer asks which AMS slot to use
+- Ender: plain `.gcode`. A1 and X2D: `.gcode.3mf` so the printer asks which AMS
+  slot to use, with the preview as its thumbnail
 - Every export passes a safety check: no sideways move at or below the printed blobs
 
 ## Run
@@ -24,7 +24,7 @@ Install [uv](https://docs.astral.sh/uv/), then:
 Bambu printers need their own start/end code, so the app reuses a sliced file for that
 printer (`blobstudio/templates/`). To change filament, plate, nozzle or AMS slot, slice
 any small object in Bambu Studio/Orca for that printer and choose it under
-*Printer → Bambu template*: plain `.gcode`, or for the X2D a sliced `.gcode.3mf`
+*Printer → Bambu template*: a sliced `.gcode.3mf`, or plain `.gcode`
 (*File → Export → Export plate sliced file*).
 
 ## Tests

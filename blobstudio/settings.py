@@ -17,7 +17,7 @@ class Printer:
 
 PRINTERS = {
     "ender": Printer("Creality Ender 3 V3 SE", (220, 220), 250, "marlin"),
-    "a1": Printer("Bambu Lab A1", (256, 256), 256, "bambu", "a1.gcode"),
+    "a1": Printer("Bambu Lab A1", (256, 256), 256, "bambu", "a1.gcode.3mf"),
     "x2d": Printer("Bambu Lab X2D", (256, 256), 260, "bambu", "x2d.gcode.3mf"),
 }
 
