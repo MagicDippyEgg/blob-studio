@@ -164,13 +164,32 @@ FIELDS = {f.key: f for f in SCHEMA}
 GROUPS = ["Printer", "Shape", "Blobs", "Motion"]
 
 
+def clean_profile(points):
+    """Sorted (t, r) points with t strictly increasing from 0 to 1, so the curve
+    is always valid however the dots were dragged or saved."""
+    pts = sorted((min(max(float(t), 0.0), 1.0), min(max(float(r), 1.0), 150.0))
+                 for t, r in (points or [[0, 25], [1, 25]]))
+    out = []
+    for t, r in pts:
+        if out and t - out[-1][0] < 0.01:   # two dots at (almost) one height: merge
+            out[-1] = (out[-1][0], (out[-1][1] + r) / 2)
+        else:
+            out.append((t, r))
+    if out[0][0] > 0:
+        out.insert(0, (0.0, out[0][1]))
+    if out[-1][0] < 1:
+        out.append((1.0, out[-1][1]))
+    out[0], out[-1] = (0.0, out[0][1]), (1.0, out[-1][1])
+    return [[t, r] for t, r in out]
+
+
 def easy_expr(s):
     """The shape builder's settings written as a radius formula."""
-    pts = sorted((float(t), float(r)) for t, r in s["profile"])
+    pts = clean_profile(s["profile"])
     if len(pts) == 1:
         base = f"{pts[0][1]:g}"
     else:
-        base = "profile(t, " + ", ".join(f"{t:.4g},{r:.4g}" for t, r in pts) + ")"
+        base = "profile(t, " + ", ".join(f"{t:.6g},{r:.6g}" for t, r in pts) + ")"
     parts = [base]
     k, d = s["section_n"], s["section_depth"] / 100
     a = "theta" if not s["pattern_spiral"] else f"(theta - {math.radians(s['pattern_spiral']):.4g}*t)"

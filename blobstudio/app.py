@@ -20,8 +20,8 @@ from pyqtgraph import Vector
 from . import gcode
 from .mathexpr import HELP
 from .planner import PlanError, build_plan
-from .settings import (DEFAULTS, FIELDS, GROUPS, PRESETS, PRINTERS, SCHEMA, complete,
-                       easy_expr)
+from .settings import (DEFAULTS, FIELDS, GROUPS, PRESETS, PRINTERS, SCHEMA,
+                       clean_profile, complete, easy_expr)
 
 APP = "Blob Studio"
 
@@ -46,7 +46,7 @@ class ProfileEditor(QWidget):
     def __init__(self, points, height=80.0, color="#e8734a", settings=None):
         super().__init__()
         self.settings = settings
-        self.pts = [list(map(float, p)) for p in sorted(points)]
+        self.pts = clean_profile(points)
         self.height_mm, self.color = height, color
         self.drag, self.hover, self.scale = None, None, None
         self.setMinimumHeight(280)
@@ -55,7 +55,7 @@ class ProfileEditor(QWidget):
                         "right-click a dot to remove it.")
 
     def set_points(self, points, height=None, color=None):
-        self.pts = [list(map(float, p)) for p in sorted(points)]
+        self.pts = clean_profile(points)
         if height:
             self.height_mm = height
         if color:
@@ -184,7 +184,8 @@ class ProfileEditor(QWidget):
         elif i == n - 1:
             t = 1.0
         else:
-            t = min(max(t, self.pts[i - 1][0] + 0.02), self.pts[i + 1][0] - 0.02)
+            lo, hi = self.pts[i - 1][0] + 0.02, self.pts[i + 1][0] - 0.02
+            t = (lo + hi) / 2 if lo > hi else min(max(t, lo), hi)
         self.pts[i] = [round(t, 4), round(min(max(r, 2.0), 120.0), 1)]
         self.update()
         self.changed.emit([list(p) for p in self.pts])
@@ -197,7 +198,8 @@ class ProfileEditor(QWidget):
 
     def mouseDoubleClickEvent(self, e):
         t, r = self._from_px(e.position().x(), e.position().y())
-        if 0.02 < t < 0.98 and self._hit(e.position()) is None:
+        if (0.04 < t < 0.96 and self._hit(e.position()) is None
+                and all(abs(t - pt) >= 0.05 for pt, _ in self.pts)):
             self.pts.append([round(t, 4), round(min(max(abs(r), 2.0), 120.0), 1)])
             self.pts.sort()
             self.update()
@@ -715,6 +717,8 @@ class Main(QMainWindow):
     def _load_config(self):
         try:
             data = json.load(open(config_path()))
+            if "profile" not in data:  # saved before the shape builder existed
+                data["source"] = "easy"
             data = {k: v for k, v in data.items() if k in FIELDS or k == "_export_dir"}
             return data
         except (OSError, ValueError):
