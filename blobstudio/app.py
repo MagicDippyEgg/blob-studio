@@ -149,7 +149,7 @@ class SettingsForm(QTabWidget):
         if self.s.get(key) == value:
             return
         self.s[key] = value
-        if key in ("printer", "source", "fill", "tip"):
+        if key in ("printer", "source", "fill", "tip", "bambu_temp_override"):
             self.refresh_visibility()
         self.changed.emit()
 

@@ -50,12 +50,15 @@ SCHEMA = [
               "code is reused. Leave empty to use the built-in one. Re-slice it when you "
               "change plate, filament or AMS slot.",
           show=_bambu),
-    Field("nozzle_temp", "Nozzle temperature", "int", 210, "Printer", 150, 300, 5,
-          suffix=" °C", tip="Ender: always used. Bambu: used if 'Override template "
-                             "temperature' is on.") ,
     Field("bambu_temp_override", "Override template temperature", "bool", False, "Printer",
-          tip="Bambu only: set the nozzle to the temperature above once the printer's own "
-              "start-up is done.", show=_bambu),
+          tip="Off: the temperature comes from the template automatically (whatever the "
+              "filament was sliced with). On: set your own nozzle temperature.",
+          show=_bambu),
+    Field("nozzle_temp", "Nozzle temperature", "int", 210, "Printer", 150, 300, 5,
+          suffix=" °C", tip="Ender: always used. Bambu: only used if 'Override template "
+                             "temperature' is ticked; otherwise the template's own "
+                             "temperature is used automatically.",
+          show=lambda s: not _bambu(s) or s["bambu_temp_override"]),
     Field("bed_temp", "Bed temperature", "int", 60, "Printer", 0, 110, 5, suffix=" °C",
           tip="Ender only. Bambu uses the template's plate temperature.",
           show=lambda s: not _bambu(s)),
