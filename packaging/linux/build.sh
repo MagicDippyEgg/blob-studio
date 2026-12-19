@@ -9,6 +9,7 @@ L="$ROOT/packaging/linux"; ICONS="$ROOT/blobstudio/icons"; APP="$ROOT/dist/blob-
 OUT="$ROOT/dist/out"; WORK="$ROOT/build/linux"
 rm -rf "$WORK"; mkdir -p "$OUT" "$WORK"
 chmod -R u+rwX,go+rX "$APP"
+cp "$ROOT/LICENSE" "$APP/LICENSE"
 
 # --- AppImage ---
 D="$WORK/AppDir"
@@ -35,7 +36,7 @@ cp "$ICONS/blob-studio.svg" "$P/usr/share/icons/hicolor/scalable/apps/"
 COMMON="-s dir -C $P -n blob-studio -v $VERSION --architecture x86_64
   --description 'Design blob 3D prints and export G-code for Ender 3 V3 SE / V2 Neo, Bambu A1, A1 mini and X2D'
   --url https://github.com/MagicDippyEgg/blob-studio --maintainer MagicDippyEgg
-  --license 'All rights reserved' --category graphics"
+  --license MIT --category graphics"
 eval fpm $COMMON -t deb --depends libgl1 --depends libegl1 --depends libxkbcommon0 \
   --depends libfontconfig1 --depends libdbus-1-3 -p "$OUT/blob-studio_${VERSION}_amd64.deb" .
 eval fpm $COMMON -t rpm --rpm-rpmbuild-define "'_build_id_links none'" \

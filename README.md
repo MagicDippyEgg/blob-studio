@@ -73,3 +73,7 @@ git push origin v1.0.0
 ```
 
 *Actions → Build installers → Run workflow* builds them as a test without releasing.
+
+## Licence
+
+[MIT](LICENSE): free to use, change and share, including in your own projects.

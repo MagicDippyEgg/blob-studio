@@ -473,6 +473,8 @@ class Preview(QWidget):
         if follow or self.slider.value() > n:
             self.slider.setValue(n)
         self.slider.blockSignals(False)
+        self.fit = (Vector(plan.center[0], plan.center[1], plan.height / 2),
+                    max(plan.stats()["size"]))
         shape = (s["printer"], round(plan.height), plan.center)
         if shape != self.last_shape:
             self.last_shape = shape
@@ -499,9 +501,23 @@ class Preview(QWidget):
         self.layer_label.setText(f"{upto} / {self.slider.maximum()}")
 
     def png(self):
-        """Square PNG of the current view (used as the Bambu file's thumbnail)."""
+        """Square PNG thumbnail for Bambu files: the whole print from a fixed
+        front three-quarter view, whatever the preview is showing right now."""
+        if not getattr(self, "fit", None):
+            return None
+        o = self.view.opts
+        saved = (Vector(o["center"]), o["distance"], o["elevation"], o["azimuth"],
+                 self.slider.value())
         try:
             from PySide6.QtCore import QBuffer, QByteArray, QIODevice
+            center, size = self.fit
+            o["center"] = center
+            # the square crop is as tall as the view, so fit the print to the height
+            self.view.setCameraPosition(distance=size * 2.0 + 25, elevation=25, azimuth=-60)
+            self.slider.blockSignals(True)
+            self.slider.setValue(self.slider.maximum())
+            self.slider.blockSignals(False)
+            self._redraw()
             img = self.view.grabFramebuffer()
             side = min(img.width(), img.height())
             img = img.copy((img.width() - side) // 2, (img.height() - side) // 2, side, side)
@@ -513,6 +529,13 @@ class Preview(QWidget):
             return bytes(ba)
         except Exception:  # thumbnail is a nicety; never block an export
             return None
+        finally:  # put the preview back how it was
+            o["center"] = saved[0]
+            self.view.setCameraPosition(distance=saved[1], elevation=saved[2], azimuth=saved[3])
+            self.slider.blockSignals(True)
+            self.slider.setValue(saved[4])
+            self.slider.blockSignals(False)
+            self._redraw()
 
 
 LIGHT = np.array([-0.45, -0.75, 0.6]) / np.linalg.norm([-0.45, -0.75, 0.6])
