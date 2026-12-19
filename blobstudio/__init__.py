@@ -1,2 +1,2 @@
 """Blob Studio: design blob prints for 3D printers."""
-__version__ = "0.2.0"
+__version__ = "0.3.0"
