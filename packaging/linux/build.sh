@@ -33,7 +33,7 @@ cp "$L/blob-studio.desktop" "$P/usr/share/applications/"
 cp "$ICONS/blob-studio.png" "$P/usr/share/icons/hicolor/256x256/apps/"
 cp "$ICONS/blob-studio.svg" "$P/usr/share/icons/hicolor/scalable/apps/"
 COMMON="-s dir -C $P -n blob-studio -v $VERSION --architecture x86_64
-  --description 'Design blob 3D prints and export G-code for Ender 3 V3 SE, Bambu A1, A1 mini and X2D'
+  --description 'Design blob 3D prints and export G-code for Ender 3 V3 SE / V2 Neo, Bambu A1, A1 mini and X2D'
   --url https://github.com/MagicDippyEgg/blob-studio --maintainer MagicDippyEgg
   --license 'All rights reserved' --category graphics"
 eval fpm $COMMON -t deb --depends libgl1 --depends libegl1 --depends libxkbcommon0 \

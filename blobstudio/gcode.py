@@ -72,14 +72,15 @@ def blob_body(plan, bambu=False):
     return g, secs
 
 
-# ---------- Ender 3 V3 SE (Marlin) ----------
+# ---------- Creality Enders (Marlin) ----------
 
 def marlin_file(plan):
     s = plan.settings
+    pr = PRINTERS[s["printer"]]
     body, secs = blob_body(plan)
     ret = s["retract"]
     start = [
-        "; Blob Studio - Creality Ender 3 V3 SE",
+        f"; Blob Studio - {pr.name}",
         "G21", "G90", "M83", "M220 S100", "M221 S100",
         f"M140 S{s['bed_temp']}", "M104 S150", f"M190 S{s['bed_temp']}",
         "G28", "M420 S1 ; use saved bed mesh",
@@ -89,7 +90,7 @@ def marlin_file(plan):
         f"G1 E-{ret:.2f} F2400", "G1 Z5 F600",
     ]
     top = plan.height + s["tip"]
-    end = [f"G1 Z{min(top + 20, PRINTERS['ender'].max_z):.2f} F600", "G1 X5 Y210 F6000",
+    end = [f"G1 Z{min(top + 20, pr.max_z):.2f} F600", f"G1 X5 Y{pr.bed[1] - 10} F6000",
            "M107", "M104 S0", "M140 S0", "M84 X Y E"]
     return "\n".join(start + body + end) + "\n", secs + 240
 

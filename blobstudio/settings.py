@@ -13,10 +13,16 @@ class Printer:
     max_z: float
     kind: str           # "marlin" (own start/end code) or "bambu" (template)
     template: str = ""  # bundled template file name
+    # Motion settings that suit this printer better than the general defaults
+    # (switched in when the printer is picked, unless you've changed them)
+    motion: dict = field(default_factory=dict)
 
 
 PRINTERS = {
     "ender": Printer("Creality Ender 3 V3 SE", (220, 220), 250, "marlin"),
+    # Bowden extruder: needs a longer retraction than the direct-drive printers
+    "ender3v2neo": Printer("Creality Ender 3 V2 Neo", (220, 220), 250, "marlin",
+                           motion={"retract": 3.0, "retract_speed": 35}),
     "a1": Printer("Bambu Lab A1", (256, 256), 256, "bambu", "a1.gcode.3mf"),
     "a1mini": Printer("Bambu Lab A1 mini", (180, 180), 180, "bambu", "a1mini.gcode.3mf"),
     "x2d": Printer("Bambu Lab X2D", (256, 256), 260, "bambu", "x2d.gcode.3mf"),

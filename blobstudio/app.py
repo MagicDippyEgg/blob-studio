@@ -346,6 +346,15 @@ class SettingsForm(QTabWidget):
     def _set(self, key, value):
         if self.s.get(key) == value:
             return
+        if key == "printer":
+            # swap in the new printer's suggested motion settings, but keep any
+            # the user changed themselves
+            old, new = PRINTERS[self.s[key]].motion, PRINTERS[value].motion
+            swap = {k: new.get(k, FIELDS[k].default) for k in set(old) | set(new)
+                    if self.s[k] == old.get(k, FIELDS[k].default)}
+            if swap:
+                self.load(dict(self.s, printer=value, **swap))
+                return
         self.s[key] = value
         self.refresh_visibility()
         if key in ("height", "color", "layer_h", "width", "max_step", "ripples",
