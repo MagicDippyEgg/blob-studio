@@ -94,7 +94,7 @@ def marlin_file(plan):
     return "\n".join(start + body + end) + "\n", secs + 240
 
 
-# ---------- Bambu (A1, X2D): reuse a sliced file's start/end code ----------
+# ---------- Bambu (A1, A1 mini, X2D): reuse a sliced file's start/end code ----------
 
 def read_template(printer, path=""):
     """(gcode text, 3mf bytes or None) from a user file or the bundled one."""
