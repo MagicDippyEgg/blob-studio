@@ -35,6 +35,13 @@ Download the latest version from
 | Fedora, openSUSE | `blob-studio-….x86_64.rpm` | Open it in your software installer |
 | Any Linux | `BlobStudio-…-Linux-Installer.run` | Make it executable and run it; installs for you or everyone, with an uninstaller |
 
+### Updates
+
+Blob Studio checks GitHub for a new version once a day when it starts (turn this off
+in *Updates…*). *Updates → Update now* installs it the same way you installed Blob
+Studio: the Windows setup and the Linux `.run` install update by themselves, an
+AppImage replaces itself, and a `.deb`/`.rpm` opens in your software installer.
+
 ## Run from source
 
 Install [uv](https://docs.astral.sh/uv/), then:

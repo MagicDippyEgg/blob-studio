@@ -1,15 +1,17 @@
 """Blob Studio main window."""
 import json
 import os
+import re
 import sys
 import threading
+import time
 
 import numpy as np
-from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, Signal
-from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QIcon, QImage, QKeySequence,
+from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QIcon, QImage, QKeySequence,
                            QPainter, QPainterPath, QPen)
 from PySide6.QtWidgets import (
-    QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox,
+    QApplication, QCheckBox, QColorDialog, QDialogButtonBox, QProgressDialog, QTextBrowser, QComboBox, QDialog, QDoubleSpinBox,
     QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
     QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox,
     QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
@@ -19,7 +21,7 @@ from pyqtgraph import Vector
 
 from importlib import resources
 
-from . import __version__, gcode
+from . import __version__, gcode, updater
 from .mathexpr import HELP
 from .planner import PlanError, build_plan
 from .settings import (DEFAULTS, FIELDS, GROUPS, PRESETS, PRINTERS, SCHEMA,
@@ -36,6 +38,9 @@ def config_path():
 
 class Bridge(QObject):
     done = Signal(int, object, object, float)   # job id, plan, error, seconds
+    update_found = Signal(object, object, bool)  # release, error, asked by the user
+    download_progress = Signal(int, int)
+    download_done = Signal(object, object)       # file path, error
 
 
 # ---------------- side-profile editor ----------------
@@ -597,9 +602,11 @@ class Main(QMainWindow):
         for text, key, fn in (("Open settings…", QKeySequence.Open, self.open_settings),
                               ("Save settings…", QKeySequence.Save, self.save_settings),
                               ("Export…", QKeySequence("Ctrl+E"), self.export),
-                              ("Formula help", QKeySequence.HelpContents, self.help)):
+                              ("Formula help", QKeySequence.HelpContents, self.help),
+                              ("Updates…", None, lambda: self.check_updates(True))):
             a = QAction(text, self)
-            a.setShortcut(key)
+            if key:
+                a.setShortcut(key)
             a.triggered.connect(fn)
             tb.addAction(a)
 
@@ -727,6 +734,144 @@ class Main(QMainWindow):
         except (OSError, ValueError):
             return {}
 
+    # --- updates ---
+    def _update_prefs(self):
+        return updater.Prefs(os.path.join(os.path.dirname(config_path()), "updates.json"))
+
+    def check_updates(self, asked=False):
+        """Look for a newer release in the background (asked=False: the daily
+        automatic check, which stays quiet unless there is something new)."""
+        prefs = self._update_prefs()
+        if not asked and not prefs.due():
+            return
+        prefs.set("last_check", time.time())
+        if not hasattr(self, "_ubridge"):
+            self._ubridge = Bridge()
+            self._ubridge.update_found.connect(self._update_found)
+
+        def work():
+            try:
+                self._ubridge.update_found.emit(updater.latest_release(), None, asked)
+            except Exception as err:  # offline, GitHub down, ...
+                self._ubridge.update_found.emit(None, err, asked)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _update_found(self, rel, err, asked):
+        prefs = self._update_prefs()
+        if err or not rel:
+            if asked:
+                QMessageBox.warning(self, APP, f"Couldn't check for updates:\n{err}")
+            return
+        new = updater.is_newer(rel["version"])
+        if not new or (not asked and prefs.get("skip") == rel["version"]):
+            if asked:
+                self._update_dialog(rel, newer=False)
+            return
+        self._update_dialog(rel, newer=True)
+
+    def _update_dialog(self, rel, newer):
+        prefs = self._update_prefs()
+        kind = updater.install_kind()
+        asset = updater.pick_asset(rel, kind)
+        d = QDialog(self)
+        d.setWindowTitle("Updates")
+        lay = QVBoxLayout(d)
+        if newer:
+            head = (f"<b>Blob Studio {rel['version']} is available.</b> "
+                    f"You have {__version__}.")
+        else:
+            head = f"<b>You have the latest version</b> ({__version__})."
+        lay.addWidget(QLabel(head))
+        if newer:
+            notes = QTextBrowser()
+            notes.setOpenExternalLinks(True)
+            text = re.sub(r"(?ms)^## Download.*?(?=^## |^\*\*Full Changelog|\Z)", "",
+                          rel["notes"]).strip()  # download steps aren't useful here
+            notes.setMarkdown(text or "(no notes)")
+            notes.setMinimumSize(520, 220)
+            lay.addWidget(notes)
+            how = {"windows": "The update installs by itself and Blob Studio restarts.",
+                   "appimage": "Your AppImage is replaced with the new one and Blob Studio restarts.",
+                   "run-user": "The new version installs over this one and Blob Studio restarts.",
+                   "run-system": "The new version installs over this one (it asks for your "
+                                 "password) and Blob Studio restarts.",
+                   "deb": "The new .deb opens in your software installer: click Install there.",
+                   "rpm": "The new .rpm opens in your software installer: click Install there.",
+                   "source": "You're running from the code: update it with git pull (or "
+                             "download from the releases page)."}[kind]
+            if not asset and kind != "source":
+                how = "There's no download for this system in that release; use the releases page."
+            lay.addWidget(QLabel(how))
+        auto = QCheckBox("Check for updates when Blob Studio starts")
+        auto.setChecked(prefs.get("auto", True))
+        auto.toggled.connect(lambda v: prefs.set("auto", v))
+        lay.addWidget(auto)
+        box = QDialogButtonBox()
+        if newer and asset:
+            go = box.addButton("Update now", QDialogButtonBox.AcceptRole)
+            go.clicked.connect(lambda: (d.accept(), self._download_update(rel, kind, asset)))
+        if newer:
+            page = box.addButton("Releases page", QDialogButtonBox.HelpRole)
+            page.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(rel["url"])))
+            skip = box.addButton("Skip this version", QDialogButtonBox.RejectRole)
+            skip.clicked.connect(lambda: (prefs.set("skip", rel["version"]), d.reject()))
+        close = box.addButton("Later" if newer else "Close", QDialogButtonBox.RejectRole)
+        close.clicked.connect(d.reject)
+        lay.addWidget(box)
+        d.exec()
+
+    def _download_update(self, rel, kind, asset):
+        name, url, size, sha = asset
+        dest = os.path.join(updater.download_dir(), name)
+        prog = QProgressDialog(f"Downloading Blob Studio {rel['version']}…", "Cancel", 0, 100, self)
+        prog.setWindowTitle("Updating")
+        prog.setMinimumDuration(0)
+        prog.setValue(0)
+        cancelled = []
+        prog.canceled.connect(lambda: cancelled.append(True))
+        b = Bridge()
+        b.download_progress.connect(
+            lambda done, total: prog.setValue(int(100 * done / total)) if total else None)
+
+        def finished(path, err):
+            prog.close()
+            if isinstance(err, updater.Cancelled):
+                return
+            if err:
+                QMessageBox.warning(self, APP, f"The update didn't download:\n{err}")
+                return
+            self._install_update(kind, path)
+        b.download_done.connect(finished)
+        self._dl_bridge = b
+
+        def work():
+            try:
+                updater.download(url, dest, size, sha, progress=lambda done, total: (
+                    b.download_progress.emit(done, total), not cancelled)[1])
+                b.download_done.emit(dest, None)
+            except BaseException as err:
+                b.download_done.emit(None, err)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _install_update(self, kind, path):
+        self.setEnabled(False)
+        QApplication.processEvents()
+        try:
+            what = updater.install(kind, path)
+        except Exception as err:
+            self.setEnabled(True)
+            QMessageBox.warning(self, APP, f"The update couldn't be installed:\n{err}")
+            return
+        self.setEnabled(True)
+        if what == "opened":
+            QMessageBox.information(self, APP, "Finish the update in your software installer, "
+                                               "then open Blob Studio again.")
+            return
+        self.close()  # saves settings
+        if what == "restart":
+            updater.restart()
+        QApplication.quit()
+
     def closeEvent(self, e):
         try:
             with open(config_path(), "w") as f:
@@ -761,6 +906,7 @@ def main():
     w = Main()
     w.show()
     QTimer.singleShot(800, lambda: offer_appimage_menu_entry(w))
+    QTimer.singleShot(3000, w.check_updates)  # daily, quiet unless there's a new version
     sys.exit(app.exec())
 
 

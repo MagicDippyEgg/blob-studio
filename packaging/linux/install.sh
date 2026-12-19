@@ -2,7 +2,18 @@
 # Blob Studio installer (runs from inside the self-extracting .run file).
 # Installs for just you (no password) or for everyone (asks for your password),
 # adds Blob Studio to the app menu, and leaves an uninstaller.
+# Options (used by Blob Studio's built-in updater):
+#   --user / --system   install for just you / everyone without asking
+#   --quiet             no windows or messages
 set -e
+SCOPE=; QUIET=
+for arg in "$@"; do
+  case $arg in
+    --user) SCOPE=user ;;
+    --system) SCOPE=system ;;
+    --quiet) QUIET=1 ;;
+  esac
+done
 SRC="$(cd "$(dirname "$0")" && pwd)"
 VERSION="$(cat "$SRC/VERSION")"
 TITLE="Blob Studio $VERSION setup"
@@ -12,6 +23,7 @@ if [ -t 0 ]; then UI=tty
 elif command -v kdialog >/dev/null 2>&1; then UI=kdialog
 elif command -v zenity >/dev/null 2>&1; then UI=zenity
 else UI=none; fi
+[ -n "$QUIET" ] && UI=none
 
 ask_scope() {  # prints "user" or "system" (or nothing = cancel)
   case $UI in
@@ -30,7 +42,7 @@ say() {
     kdialog) kdialog --title "$TITLE" --msgbox "$1" ;;
     zenity) zenity --info --title "$TITLE" --text "$1" ;;
     tty) printf '\n%s\n' "$1" ;;
-    *) command -v notify-send >/dev/null 2>&1 && notify-send "$TITLE" "$1" || true ;;
+    *) [ -z "$QUIET" ] && command -v notify-send >/dev/null 2>&1 && notify-send "$TITLE" "$1" || true ;;
   esac
 }
 fail() {
@@ -42,16 +54,17 @@ fail() {
   exit 1
 }
 
-if [ "$1" = --system ]; then SCOPE=system; [ -t 0 ] || UI=none
-  # pkexec/sudo lose the desktop session, so messages go to the terminal or nowhere
-else SCOPE="$(ask_scope)" || exit 0; fi
+if [ -z "$SCOPE" ]; then SCOPE="$(ask_scope)" || exit 0
+elif [ "$SCOPE" = system ] && [ "$(id -u)" = 0 ] && [ ! -t 0 ]; then
+  UI=none  # pkexec/sudo lose the desktop session, so no windows
+fi
 [ -n "$SCOPE" ] || exit 0
 
 if [ "$SCOPE" = system ]; then
   PREFIX=/opt/blob-studio; BIN=/usr/local/bin; SHARE=/usr/share
   if [ "$(id -u)" != 0 ]; then
     if [ "$UI" = tty ] && command -v sudo >/dev/null 2>&1; then exec sudo sh "$0" --system
-    elif command -v pkexec >/dev/null 2>&1; then exec pkexec sh "$0" --system
+    elif command -v pkexec >/dev/null 2>&1; then exec pkexec sh "$0" --system ${QUIET:+--quiet}
     else fail "Installing for everyone needs sudo or pkexec. Run this file again and choose \"Just me\"."; fi
   fi
 else

@@ -78,6 +78,17 @@ jobs:
     needs: [linux, windows]
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: What's new (commits since the last release)
+        run: |
+          PREV=$(git describe --tags --abbrev=0 "$GITHUB_REF_NAME^" 2>/dev/null || true)
+          { echo "## What's new"
+            git log --no-merges --pretty='- %s' ${PREV:+$PREV..}"$GITHUB_REF_NAME" | grep -v '^- Version [0-9]'
+            echo
+          } > whats_new.md
+          cat whats_new.md
       - uses: actions/download-artifact@v4
         with:
           path: files
@@ -88,7 +99,7 @@ jobs:
         run: |
           ls -la files
           gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" \
-            --title "Blob Studio ${GITHUB_REF_NAME#v}" --generate-notes --notes "$(cat <<'NOTES'
+            --title "Blob Studio ${GITHUB_REF_NAME#v}" --generate-notes --notes "$(cat whats_new.md; cat <<'NOTES'
           ## Download
           - **Windows:** `BlobStudio-…-Windows-Setup.exe`: run it and follow the steps.
           - **Linux (any distro):** `BlobStudio-…-x86_64.AppImage`: make it executable and open it.
