@@ -12,7 +12,20 @@ files for the **Creality Ender 3 V3 SE**, **Bambu Lab A1** and **Bambu Lab X2D**
   slot to use, with the preview as its thumbnail
 - Every export passes a safety check: no sideways move at or below the printed blobs
 
-## Run
+## Install
+
+Download the latest version from
+[Releases](https://github.com/MagicDippyEgg/blob-studio/releases/latest):
+
+| System | File | How |
+|---|---|---|
+| Windows | `BlobStudio-…-Windows-Setup.exe` | Run it and follow the steps |
+| Any Linux | `BlobStudio-…-x86_64.AppImage` | Make it executable and open it; it offers to add itself to the app menu |
+| Ubuntu, Debian, Mint | `blob-studio_…_amd64.deb` | Open it in your software installer |
+| Fedora, openSUSE | `blob-studio-….x86_64.rpm` | Open it in your software installer |
+| Any Linux | `BlobStudio-…-Linux-Installer.run` | Make it executable and run it; installs for you or everyone, with an uninstaller |
+
+## Run from source
 
 Install [uv](https://docs.astral.sh/uv/), then:
 
@@ -31,3 +44,14 @@ any small object in Bambu Studio/Orca for that printer and choose it under
 
 `uv run python tests/smoke.py` plans and exports every preset for every printer plus
 STL shell/rings/solid, and runs the safety check on each file.
+
+## Releasing
+
+Push a version tag and GitHub Actions builds every installer and publishes a release:
+
+```
+git tag v1.0.0
+git push origin v1.0.0
+```
+
+*Actions → Build installers → Run workflow* builds them as a test without releasing.

@@ -6,7 +6,7 @@ import threading
 
 import numpy as np
 from PySide6.QtCore import QObject, QStandardPaths, Qt, QTimer, Signal
-from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QImage, QKeySequence,
+from PySide6.QtGui import (QAction, QBrush, QColor, QFont, QIcon, QImage, QKeySequence,
                            QPainter, QPainterPath, QPen)
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QComboBox, QDialog, QDoubleSpinBox,
@@ -17,7 +17,9 @@ from PySide6.QtWidgets import (
 import pyqtgraph.opengl as gl
 from pyqtgraph import Vector
 
-from . import gcode
+from importlib import resources
+
+from . import __version__, gcode
 from .mathexpr import HELP
 from .planner import PlanError, build_plan
 from .settings import (DEFAULTS, FIELDS, GROUPS, PRESETS, PRINTERS, SCHEMA,
@@ -735,13 +737,67 @@ class Main(QMainWindow):
 
 
 def main():
+    if sys.platform.startswith("win"):
+        # own taskbar group and icon instead of Python's
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("BlobStudio.BlobStudio")
+        except (AttributeError, OSError):
+            pass
     app = QApplication(sys.argv)
     app.setApplicationName(APP)
+    app.setApplicationVersion(__version__)
     app.setOrganizationName("BlobStudio")
+    app.setDesktopFileName("blob-studio")  # matches the installed menu entry (Wayland icon)
     app.setStyle("Fusion")
+    icon = QIcon()
+    for name in ("blob-studio.svg", "blob-studio.png"):
+        try:
+            with resources.as_file(resources.files("blobstudio.icons") / name) as f:
+                icon.addFile(str(f))
+        except (FileNotFoundError, ModuleNotFoundError):
+            pass
+    app.setWindowIcon(icon)
     w = Main()
     w.show()
+    QTimer.singleShot(800, lambda: offer_appimage_menu_entry(w))
     sys.exit(app.exec())
+
+
+def offer_appimage_menu_entry(parent):
+    """Running as an AppImage: offer once to add Blob Studio to the app menu."""
+    appimage = os.environ.get("APPIMAGE")
+    if not appimage or not sys.platform.startswith("linux"):
+        return
+    data = os.environ.get("XDG_DATA_HOME") or os.path.expanduser("~/.local/share")
+    desktop = os.path.join(data, "applications", "blob-studio.desktop")
+    flag = os.path.join(os.path.dirname(config_path()), "appimage-menu-asked")
+    if os.path.exists(flag):
+        return
+    if os.path.exists(desktop):  # installed some other way (or already added)
+        if f'"{appimage}"' in open(desktop, errors="ignore").read():
+            return
+        if "appimage" not in open(desktop, errors="ignore").read().lower():
+            return
+    open(flag, "w").close()
+    if QMessageBox.question(parent, APP, "Add Blob Studio to your app menu?\n\n"
+                            "(If you move this AppImage later, run it once from the new place.)"
+                            ) != QMessageBox.Yes:
+        return
+    icon_dir = os.path.join(data, "icons", "hicolor", "256x256", "apps")
+    os.makedirs(icon_dir, exist_ok=True)
+    os.makedirs(os.path.dirname(desktop), exist_ok=True)
+    try:
+        with resources.as_file(resources.files("blobstudio.icons") / "blob-studio.png") as f:
+            with open(f, "rb") as src, open(os.path.join(icon_dir, "blob-studio.png"), "wb") as dst:
+                dst.write(src.read())
+        with open(desktop, "w") as f:
+            f.write("[Desktop Entry]\nType=Application\nName=Blob Studio\n"
+                    "Comment=Design blob 3D prints and export G-code (AppImage)\n"
+                    f'Exec="{appimage}" %f\nIcon=blob-studio\nTerminal=false\n'
+                    "Categories=Graphics;3DGraphics;Engineering;\nStartupWMClass=blob-studio\n")
+    except OSError as err:
+        QMessageBox.warning(parent, APP, f"Couldn't add the menu entry:\n{err}")
 
 
 if __name__ == "__main__":

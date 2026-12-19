@@ -1,0 +1,100 @@
+name: Build installers
+
+# Push a tag like v1.0.0 to build the Windows and Linux installers and publish
+# them as a GitHub Release. "Run workflow" on the Actions tab builds them as a
+# test (downloadable from the run page) without making a release.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    runs-on: ubuntu-22.04   # older glibc, so the app runs on older distros too
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Version
+        id: v
+        run: |
+          V="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = tag ] || V="0.0.0-dev${GITHUB_RUN_NUMBER}"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          sed -i "s/^__version__ = .*/__version__ = \"$V\"/" blobstudio/__init__.py
+      - name: System packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libxcb-cursor0 libxkbcommon-x11-0 libegl1 libgl1 libfuse2 \
+            rpm makeself ruby-dev build-essential
+          sudo gem install --no-document fpm
+          wget -q https://github.com/AppImage/appimagetool/releases/download/continuous/appimagetool-x86_64.AppImage \
+            -O /usr/local/bin/appimagetool
+          sudo chmod +x /usr/local/bin/appimagetool
+      - name: Test
+        run: uv run --python 3.13 python tests/smoke.py
+      - name: Bundle app
+        run: uv run --python 3.13 pyinstaller --noconfirm packaging/blob-studio.spec
+      - name: Make AppImage, .deb, .rpm and .run installer
+        run: packaging/linux/build.sh "${{ steps.v.outputs.version }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: dist/out/*
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Version
+        id: v
+        shell: bash
+        run: |
+          V="${GITHUB_REF_NAME#v}"; [ "$GITHUB_REF_TYPE" = tag ] || V="0.0.0-dev${GITHUB_RUN_NUMBER}"
+          echo "version=$V" >> "$GITHUB_OUTPUT"
+          sed -i "s/^__version__ = .*/__version__ = \"$V\"/" blobstudio/__init__.py
+      - name: Test
+        run: uv run --python 3.13 python tests/smoke.py
+      - name: Bundle app
+        run: uv run --python 3.13 pyinstaller --noconfirm packaging/blob-studio.spec
+      - name: Make setup.exe
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $iscc)) { choco install innosetup -y --no-progress }
+            $env:PATH += ";${env:ProgramFiles(x86)}\Inno Setup 6"
+          }
+          iscc "/DMyAppVersion=${{ steps.v.outputs.version }}" packaging\windows\blob-studio.iss
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: dist/out/*
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [linux, windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: files
+          merge-multiple: true
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          ls -la files
+          gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" \
+            --title "Blob Studio ${GITHUB_REF_NAME#v}" --generate-notes --notes "$(cat <<'NOTES'
+          ## Download
+          - **Windows:** `BlobStudio-…-Windows-Setup.exe`: run it and follow the steps.
+          - **Linux (any distro):** `BlobStudio-…-x86_64.AppImage`: make it executable and open it.
+            It offers to add itself to your app menu.
+          - **Ubuntu / Debian / Mint:** the `.deb` file. **Fedora / openSUSE:** the `.rpm` file.
+          - **Linux installer without packages:** `BlobStudio-…-Linux-Installer.run`. Make it
+            executable and run it to install for just you or for everyone.
+          NOTES
+          )"

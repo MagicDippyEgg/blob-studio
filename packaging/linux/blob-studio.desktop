@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Blob Studio
+GenericName=Blob print designer
+Comment=Design blob 3D prints and export G-code
+Exec=blob-studio %f
+Icon=blob-studio
+Terminal=false
+Categories=Graphics;3DGraphics;Engineering;
+Keywords=3D printing;G-code;blob;printer;Bambu;Ender;
+StartupWMClass=blob-studio
