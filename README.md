@@ -13,6 +13,9 @@ files for the **Creality Ender 3 V3 SE**, **Creality Ender 3 V2 Neo**, **Bambu L
 - A1, A1 mini and X2D: `.gcode.3mf` so the printer asks which AMS slot to use, with
   the preview as its thumbnail
 - Every export passes a safety check: no sideways move at or below the printed blobs
+- Save your own designs as presets (★ next to the preset list), and delete them again
+- If something goes wrong, a report window shows the details with a button to report it
+  on GitHub (*Help → Show log file* has the log)
 
 ![Blob Studio: shape builder with a side-profile editor and a live 3D preview of a blob vase](docs/screenshots/vase.png)
 

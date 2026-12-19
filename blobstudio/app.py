@@ -14,14 +14,15 @@ from PySide6.QtWidgets import (
     QApplication, QCheckBox, QColorDialog, QDialogButtonBox, QProgressDialog, QTextBrowser, QComboBox, QDialog, QDoubleSpinBox,
     QFileDialog, QFormLayout, QHBoxLayout, QLabel, QLineEdit, QMainWindow,
     QMessageBox, QPlainTextEdit, QPushButton, QScrollArea, QSlider, QSpinBox,
-    QSplitter, QTabWidget, QToolBar, QVBoxLayout, QWidget,
+    QSplitter, QTabWidget, QToolBar, QToolButton, QVBoxLayout, QWidget, QInputDialog,
+    QListWidget, QListWidgetItem, QMenu,
 )
 import pyqtgraph.opengl as gl
 from pyqtgraph import Vector
 
 from importlib import resources
 
-from . import __version__, gcode, updater
+from . import __version__, crash, gcode, updater
 from .mathexpr import HELP
 from .planner import PlanError, build_plan
 from .settings import (DEFAULTS, FIELDS, GROUPS, PRESETS, PRINTERS, SCHEMA,
@@ -583,7 +584,7 @@ def _icosphere(_cache=[]):
 class Main(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle(APP)
+        self.setWindowTitle(f"{APP} {__version__}")
         self.resize(1400, 860)
         cfg = self._load_config()
         self.export_dir = cfg.pop("_export_dir", "")
@@ -626,21 +627,40 @@ class Main(QMainWindow):
         self.addToolBar(tb)
         tb.addWidget(QLabel(" Preset: "))
         self.preset_box = QComboBox()
-        self.preset_box.addItem("— choose —")
-        self.preset_box.addItems(list(PRESETS))
+        self.preset_box.setMinimumContentsLength(18)
         self.preset_box.activated.connect(self._apply_preset)
         tb.addWidget(self.preset_box)
+        mine = QToolButton()
+        mine.setText("★")
+        mine.setToolTip("My presets: save the current design, or delete ones you saved")
+        mine.setPopupMode(QToolButton.InstantPopup)
+        menu = QMenu(mine)
+        menu.addAction("Save as my preset…", self.save_preset)
+        menu.addAction("Delete my presets…", self.delete_presets)
+        mine.setMenu(menu)
+        tb.addWidget(mine)
+        self._fill_presets()
         tb.addSeparator()
         for text, key, fn in (("Open settings…", QKeySequence.Open, self.open_settings),
                               ("Save settings…", QKeySequence.Save, self.save_settings),
-                              ("Export…", QKeySequence("Ctrl+E"), self.export),
-                              ("Formula help", QKeySequence.HelpContents, self.help),
-                              ("Updates…", None, lambda: self.check_updates(True))):
+                              ("Export…", QKeySequence("Ctrl+E"), self.export)):
             a = QAction(text, self)
-            if key:
-                a.setShortcut(key)
+            a.setShortcut(key)
             a.triggered.connect(fn)
             tb.addAction(a)
+        helpb = QToolButton()
+        helpb.setText("Help")
+        helpb.setPopupMode(QToolButton.InstantPopup)
+        hm = QMenu(helpb)
+        a = hm.addAction("Formula help", self.help)
+        a.setShortcut(QKeySequence.HelpContents)
+        self.addAction(a)  # F1 works without opening the menu
+        hm.addAction("Check for updates…", lambda: self.check_updates(True))
+        hm.addAction("Show log file", self.show_log)
+        hm.addSeparator()
+        hm.addAction(f"About {APP}", self.about)
+        helpb.setMenu(hm)
+        tb.addWidget(helpb)
 
     # --- planning in the background ---
     def _schedule(self):
@@ -659,6 +679,7 @@ class Main(QMainWindow):
             except PlanError as err:
                 self.bridge.done.emit(job, None, str(err), 0.0)
             except Exception as err:  # keep the app alive on surprises
+                crash.log.exception("planning failed")
                 self.bridge.done.emit(job, None, f"{type(err).__name__}: {err}", 0.0)
 
         threading.Thread(target=work, daemon=True).start()
@@ -683,13 +704,119 @@ class Main(QMainWindow):
                                       for w in plan.warnings))
 
     # --- actions ---
+    # --- presets (built-in ones, then the user's own, marked ★) ---
+    def _user_presets_path(self):
+        return os.path.join(os.path.dirname(config_path()), "my_presets.json")
+
+    def _user_presets(self):
+        try:
+            data = json.load(open(self._user_presets_path()))
+            return {k: v for k, v in data.items() if isinstance(v, dict)}
+        except (OSError, ValueError):
+            return {}
+
+    def _write_user_presets(self, presets):
+        with open(self._user_presets_path(), "w") as f:
+            json.dump(presets, f, indent=2)
+
+    def _fill_presets(self):
+        box = self.preset_box
+        box.clear()
+        box.addItem("— choose —")
+        for name in PRESETS:
+            box.addItem(name, ("builtin", name))
+        mine = self._user_presets()
+        if mine:
+            box.insertSeparator(box.count())
+            for name in sorted(mine, key=str.lower):
+                box.addItem(f"★ {name}", ("mine", name))
+
     def _apply_preset(self, i):
-        if i <= 0:
+        data = self.preset_box.itemData(i)
+        if not data:
             return
-        keep = {k: v for k, v in self.s.items()
-                if FIELDS[k].group in ("Printer", "Motion") or k == "stl_path"}
-        self.form.load(dict(DEFAULTS, **keep, **PRESETS[self.preset_box.itemText(i)]))
+        kind, name = data
+        preset = PRESETS.get(name) if kind == "builtin" else self._user_presets().get(name)
+        if preset is not None:
+            keep = {k: v for k, v in self.s.items()
+                    if FIELDS[k].group in ("Printer", "Motion") or k == "stl_path"}
+            values = dict(DEFAULTS)
+            values.update(keep)
+            values.update({k: v for k, v in preset.items() if k in FIELDS})
+            self.form.load(values)
         self.preset_box.setCurrentIndex(0)
+
+    def save_preset(self):
+        """Save the shape and blob settings (what presets change) under a name."""
+        name, ok = QInputDialog.getText(self, "Save as my preset", "Preset name:")
+        name = name.strip()
+        if not ok or not name:
+            return
+        if name in PRESETS:
+            QMessageBox.warning(self, APP, f"\"{name}\" is a built-in preset; pick another name.")
+            return
+        mine = self._user_presets()
+        if name in mine and QMessageBox.question(
+                self, APP, f"Replace your preset \"{name}\"?") != QMessageBox.Yes:
+            return
+        mine[name] = {k: v for k, v in self.s.items()
+                      if FIELDS[k].group in ("Shape", "Blobs")}
+        try:
+            self._write_user_presets(mine)
+        except OSError as err:
+            QMessageBox.warning(self, APP, f"Couldn't save the preset:\n{err}")
+            return
+        self._fill_presets()
+
+    def delete_presets(self):
+        mine = self._user_presets()
+        if not mine:
+            QMessageBox.information(self, APP, "You haven't saved any presets yet.\n"
+                                               "(Built-in presets can't be deleted.)")
+            return
+        d = QDialog(self)
+        d.setWindowTitle("Delete my presets")
+        lay = QVBoxLayout(d)
+        lay.addWidget(QLabel("Tick the presets to delete (built-in ones aren't listed):"))
+        lst = QListWidget()
+        for name in sorted(mine, key=str.lower):
+            it = QListWidgetItem(name)
+            it.setFlags(it.flags() | Qt.ItemIsUserCheckable)
+            it.setCheckState(Qt.Unchecked)
+            lst.addItem(it)
+        lay.addWidget(lst)
+        box = QDialogButtonBox(QDialogButtonBox.Cancel)
+        delete = box.addButton("Delete", QDialogButtonBox.DestructiveRole)
+        delete.clicked.connect(d.accept)
+        box.rejected.connect(d.reject)
+        lay.addWidget(box)
+        if d.exec() != QDialog.Accepted:
+            return
+        gone = [lst.item(i).text() for i in range(lst.count())
+                if lst.item(i).checkState() == Qt.Checked]
+        if not gone:
+            return
+        for name in gone:
+            mine.pop(name, None)
+        try:
+            self._write_user_presets(mine)
+        except OSError as err:
+            QMessageBox.warning(self, APP, f"Couldn't delete:\n{err}")
+        self._fill_presets()
+
+    def about(self):
+        QMessageBox.about(
+            self, f"About {APP}",
+            f"<h3>{APP} {__version__}</h3>"
+            "<p>Design blob 3D prints and export them for Creality and Bambu Lab printers.</p>"
+            f'<p><a href="https://github.com/{updater.REPO}">github.com/{updater.REPO}</a></p>'
+            "<p>MIT licence · made with Python, Qt (PySide6), pyqtgraph and NumPy</p>")
+
+    def show_log(self):
+        path = crash.log_path()
+        if not os.path.exists(path):
+            open(path, "a").close()
+        QDesktopServices.openUrl(QUrl.fromLocalFile(path))
 
     def help(self):
         d = QDialog(self)
@@ -935,11 +1062,61 @@ def main():
         except (FileNotFoundError, ModuleNotFoundError):
             pass
     app.setWindowIcon(icon)
+    crash.install()
+    follow_dark_mode(app)
     w = Main()
     w.show()
     QTimer.singleShot(800, lambda: offer_appimage_menu_entry(w))
     QTimer.singleShot(3000, w.check_updates)  # daily, quiet unless there's a new version
     sys.exit(app.exec())
+
+
+def follow_dark_mode(app):
+    """Installed Linux builds can't load the desktop's own Qt theme plugin (e.g.
+    KDE's), so Qt may not notice dark mode. Ask the desktop portal, which every
+    modern desktop answers, and switch Qt to dark if needed."""
+    if not sys.platform.startswith("linux"):
+        return
+    hints = app.styleHints()
+    if hints.colorScheme() == Qt.ColorScheme.Dark:
+        return  # Qt already knows
+    try:
+        from PySide6.QtDBus import QDBusConnection, QDBusMessage
+        msg = QDBusMessage.createMethodCall(
+            "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+            "org.freedesktop.portal.Settings", "ReadOne")
+        msg.setArguments(["org.freedesktop.appearance", "color-scheme"])
+        reply = QDBusConnection.sessionBus().call(msg, timeout=1000)
+        value = reply.arguments()[0] if reply.arguments() else None
+        while hasattr(value, "variant"):  # unwrap QDBusVariant
+            value = value.variant()
+        if value != 1:  # 1 = prefer dark
+            return
+        hints.setColorScheme(Qt.ColorScheme.Dark)
+        if hints.colorScheme() != Qt.ColorScheme.Dark:
+            app.setPalette(dark_palette())  # Qt couldn't switch itself; set the colours
+    except Exception:
+        pass
+
+
+def dark_palette():
+    """Dark colours close to KDE's Breeze Dark."""
+    from PySide6.QtGui import QPalette
+    P, c = QPalette, QColor
+    pal = QPalette()
+    for role, col in ((P.Window, "#202326"), (P.WindowText, "#fcfcfc"), (P.Base, "#141618"),
+                      (P.AlternateBase, "#1d1f22"), (P.ToolTipBase, "#292c30"),
+                      (P.ToolTipText, "#fcfcfc"), (P.PlaceholderText, "#a1a9b1"),
+                      (P.Text, "#fcfcfc"), (P.Button, "#292c30"), (P.ButtonText, "#fcfcfc"),
+                      (P.BrightText, "#ffffff"), (P.Light, "#3b3f44"), (P.Midlight, "#33363b"),
+                      (P.Mid, "#232528"), (P.Dark, "#141618"), (P.Shadow, "#0a0b0c"),
+                      (P.Highlight, "#3daee9"), (P.HighlightedText, "#fcfcfc"),
+                      (P.Link, "#1d99f3"), (P.LinkVisited, "#9b59b6")):
+        pal.setColor(role, c(col))
+    for role in (P.WindowText, P.Text, P.ButtonText):
+        pal.setColor(P.Disabled, role, c("#6e7175"))
+    pal.setColor(P.Disabled, P.Highlight, c("#3b3f44"))
+    return pal
 
 
 def offer_appimage_menu_entry(parent):
