@@ -12,8 +12,9 @@ from .settings import PRINTERS
 
 # ---------- blob moves ----------
 
-def blob_body(plan):
-    """G-code lines for all blobs, and estimated seconds."""
+def blob_body(plan, bambu=False):
+    """G-code lines for all blobs, and estimated seconds. bambu=True adds the
+    layer and progress codes Bambu printers show on their screen and app."""
     s = plan.settings
     h, rise = s["layer_h"], s["layer_h"] * s["rise"] / 100
     fil_area = math.pi * (s["filament_d"] / 2) ** 2
@@ -25,9 +26,16 @@ def blob_body(plan):
     tip_share = s["tip_frac"] / 100 if tip > 0 else 0.0
     g = ["; ---- Blob Studio ----", "G90", "M83", "M107",
          f"G1 Z{h + tip + s['hop'] + 3:.2f} F{zf:.0f}"]
-    secs, last = 0.0, None
+    secs, last, marks = 0.0, None, []
+    nl = len(plan.layers)
     for n, L in enumerate(plan.layers):
-        g.append(f"; layer {n + 1}/{len(plan.layers)}")
+        if bambu:
+            g += ["; CHANGE_LAYER", f"; Z_HEIGHT: {(n + 1) * h:.3f}", f"; LAYER_HEIGHT: {h:.3f}",
+                  f"; layer num/total_layer_count: {n + 1}/{nl}", "; update layer progress",
+                  f"M73 L{n + 1}", f"M991 S0 P{n} ;notify layer change"]
+            marks.append((len(g), secs))  # progress line goes here, filled in below
+        else:
+            g.append(f"; layer {n + 1}/{nl}")
         if n + 1 == s["fan_layer"]:
             g.append(f"M106 S{round(255 * s['fan'] / 100)}")
         top = (n + 1) * h
@@ -59,6 +67,8 @@ def blob_body(plan):
                      + (2 * ret / s["retract_speed"] if ret else 0))
             last = (x, y)
     g.append("M107")
+    for i, done in reversed(marks):  # percent done and minutes left, per layer
+        g.insert(i, f"M73 P{int(100 * done / max(secs, 1))} R{math.ceil((secs - done) / 60)}")
     return g, secs
 
 
@@ -123,7 +133,7 @@ def bambu_gcode(plan, template_text):
     except (ValueError, IndexError, AssertionError):
         raise ValueError("can't find where the template's print starts and ends") from None
 
-    body, secs = blob_body(plan)
+    body, secs = blob_body(plan, bambu=True)
     top = plan.height + s["tip"]
     # Bed levelling only covers the template's first layer: widen it to ours.
     import numpy as np
@@ -135,6 +145,22 @@ def bambu_gcode(plan, template_text):
         head[i] = re.sub(r"^(\s*G29 A\d?) X[-\d.]+ Y[-\d.]+ I[-\d.]+ J[-\d.]+",
                          lambda m: f"{m.group(1)} X{lo[0]:.2f} Y{lo[1]:.2f} "
                                    f"I{hi[0] - lo[0]:.2f} J{hi[1] - lo[1]:.2f}", line)
+    # The header tells the printer the layer count, height and time: use ours.
+    h_m = divmod(int(secs + 600) // 60, 60)
+    hdr_fix = {
+        r"; total layer number: .*": f"; total layer number: {len(plan.layers)}",
+        r"; max_z_height: .*": f"; max_z_height: {top:.2f}",
+        r"; model printing time: .*": f"; model printing time: {int(secs) // 3600}h "
+                                      f"{int(secs) % 3600 // 60}m; total estimated time: "
+                                      f"{h_m[0]}h {h_m[1]}m",
+    }
+    for i, line in enumerate(head[:80]):
+        for pat, rep in hdr_fix.items():
+            if re.fullmatch(pat, line):
+                head[i] = rep
+    for i, line in enumerate(head):  # start code's time left was the template's
+        head[i] = re.sub(r"^(\s*M73 P)\d+ R\d+", lambda m: m.group(1) + "0 R" + str(math.ceil(
+            (secs + 600) / 60)), line)
     if s["bambu_temp_override"]:
         body.insert(1, f"M109 S{s['nozzle_temp']} ; Blob Studio temperature")
     # Template end code was written for its own print height: lift its Z moves
