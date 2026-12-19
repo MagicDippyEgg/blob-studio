@@ -162,7 +162,7 @@ def build_plan(settings):
     size_f = _expr(s["size_expr"], SIZE_VARS, "Blob size formula")
     rng = np.random.default_rng(int(s["seed"]))
     blob_volume = s["fill_frac"] * np.pi / 4 * w * w * h
-    layers, prev = [], None
+    layers, prev, prev_loops, prev_solid = [], None, [], False
     for n, loops in enumerate(layer_loops):
         phase = 0.5 * (n % 2) if s["stagger"] else 0.0
         shell = [geo.resample_loop(geo.start_at_angle(L, center), sp, phase) for L in loops]
@@ -200,13 +200,24 @@ def build_plan(settings):
         if prev is None or not len(prev) or not k:
             uns = np.zeros(k, bool) if n == 0 else np.ones(k, bool)
         else:
+            # How far each blob hangs out past the layer below: distance to the
+            # wall line the blobs below sit on (so it doesn't matter whether a blob
+            # lands on one blob or between two), or to the nearest fill blob.
             dist = np.min(np.hypot(*(xy[:, None, :] - prev[None, :, :]).transpose(2, 0, 1)),
                           axis=1) if k * len(prev) < 4e6 else _nearest(xy, prev)
-            # a blob resting between two neighbours below is fine even when they
-            # are spread out, so allow at least half the spacing
-            uns = dist > max(s["max_step"] / 100 * w, 0.55 * sp)
+            if prev_loops:
+                dist = np.minimum(dist, geo.distance_to_loops(xy, prev_loops))
+            uns = dist > s["max_step"] / 100 * w
+            if prev_solid and prev_loops and uns.any():
+                # anything above a filled area of the layer below rests on it
+                on_fill = geo.inside(xy, prev_loops)
+                if prev_solid != "solid":  # inner rings: only the band near the wall
+                    on_fill &= geo.distance_to_loops(xy, prev_loops) <= prev_solid
+                uns &= ~on_fill
         layers.append(Layer(xy, m, is_fill, uns))
-        prev = xy
+        prev, prev_loops = xy, loops
+        prev_solid = ("solid" if n < s["floor_layers"] or s["fill"] == "solid"
+                      else (s["rings"] + 0.7) * sp if s["fill"] == "rings" else False)
     plan = Plan(s, layers, center, blob_volume, warnings)
     if not plan.count:
         raise PlanError("No blobs: the shape is too small for this blob spacing.")

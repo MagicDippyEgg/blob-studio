@@ -88,6 +88,9 @@ class ProfileEditor(QWidget):
             u = np.clip((t - t0) / max(t1 - t0, 1e-9), 0, 1)
             seg = r0 + (r1 - r0) * (1 - np.cos(np.pi * u)) / 2
             out = np.where((t >= t0) & (t <= t1), seg, out)
+        st = self.settings
+        if st and st.get("source") == "easy" and st.get("ripples"):
+            out = out * (1 + st["ripple_depth"] / 100 * np.sin(2 * np.pi * st["ripples"] * t))
         return out
 
     def paintEvent(self, _):
@@ -123,11 +126,9 @@ class ProfileEditor(QWidget):
         p.drawLine(int(cx), 0, int(cx), self.height())
         if self.settings:  # red where the side leans out or in too fast per layer
             st = self.settings
-            # same rule as the planner: nearest blob below within this distance,
-            # part of which is used up by the half-blob brick stagger
-            reach = max(st["max_step"] / 100 * st["width"], 0.55 * st["spacing"])
-            along = st["spacing"] / 2 if st["stagger"] else 0.0
-            limit = (max(reach ** 2 - along ** 2, 0) ** 0.5) / st["layer_h"]  # mm per mm
+            # same rule as the planner: how far a layer may step out (or in)
+            # past the one below
+            limit = st["max_step"] / 100 * st["width"] / st["layer_h"]  # mm per mm
             dr = np.abs(np.diff(r)) / (np.diff(t) * self.height_mm)
             p.setPen(QPen(QColor("#ff4d4d"), 4))
             for j in np.nonzero(dr > limit)[0]:
@@ -340,8 +341,8 @@ class SettingsForm(QTabWidget):
             return
         self.s[key] = value
         self.refresh_visibility()
-        if key in ("height", "color", "layer_h", "width", "max_step", "spacing",
-                   "stagger") and "profile" in self.widgets:
+        if key in ("height", "color", "layer_h", "width", "max_step", "ripples",
+                   "ripple_depth", "source") and "profile" in self.widgets:
             self.widgets["profile"].profile.set_points(self.s["profile"], self.s["height"],
                                                        self.s["color"])
         self.changed.emit()
