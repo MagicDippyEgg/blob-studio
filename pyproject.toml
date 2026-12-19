@@ -1,6 +1,6 @@
 [project]
 name = "blob-studio"
-version = "0.1.0"
+version = "0.1.1"
 description = "Design blob prints and export G-code for Ender 3 V3 SE, Bambu A1 and X2D"
 requires-python = ">=3.11"
 dependencies = [
