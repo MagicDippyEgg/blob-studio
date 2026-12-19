@@ -12,6 +12,15 @@ files for the **Creality Ender 3 V3 SE**, **Bambu Lab A1** and **Bambu Lab X2D**
   slot to use, with the preview as its thumbnail
 - Every export passes a safety check: no sideways move at or below the printed blobs
 
+![Blob Studio: shape builder with a side-profile editor and a live 3D preview of a blob vase](docs/screenshots/vase.png)
+
+| | |
+|---|---|
+| ![Twisted star pot for the Bambu Lab X2D](docs/screenshots/star-pot.png) | ![Spiky cactus pot, with the blob settings](docs/screenshots/cactus.png) |
+| Twisted star pot (Bambu Lab X2D) | Spiky cactus pot: every blob gets a little spike |
+| ![Lattice lampshade made of widely spaced blobs](docs/screenshots/lampshade.png) | ![Pebble bowl with random blob sizes, and the motion settings](docs/screenshots/pebble-bowl.png) |
+| Lattice lampshade | Pebble bowl with random blob sizes |
+
 ## Install
 
 Download the latest version from
