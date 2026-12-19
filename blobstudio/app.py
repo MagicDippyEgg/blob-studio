@@ -1073,30 +1073,31 @@ def main():
 
 def follow_dark_mode(app):
     """Installed Linux builds can't load the desktop's own Qt theme plugin (e.g.
-    KDE's), so Qt may not notice dark mode. Ask the desktop portal, which every
-    modern desktop answers, and switch Qt to dark if needed."""
+    KDE's), so Qt may know the desktop is dark yet still draw light colours.
+    If the desktop is dark but the colours are light, switch to dark colours."""
     if not sys.platform.startswith("linux"):
         return
     hints = app.styleHints()
-    if hints.colorScheme() == Qt.ColorScheme.Dark:
-        return  # Qt already knows
-    try:
-        from PySide6.QtDBus import QDBusConnection, QDBusMessage
-        msg = QDBusMessage.createMethodCall(
-            "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
-            "org.freedesktop.portal.Settings", "ReadOne")
-        msg.setArguments(["org.freedesktop.appearance", "color-scheme"])
-        reply = QDBusConnection.sessionBus().call(msg, timeout=1000)
-        value = reply.arguments()[0] if reply.arguments() else None
-        while hasattr(value, "variant"):  # unwrap QDBusVariant
-            value = value.variant()
-        if value != 1:  # 1 = prefer dark
-            return
-        hints.setColorScheme(Qt.ColorScheme.Dark)
-        if hints.colorScheme() != Qt.ColorScheme.Dark:
-            app.setPalette(dark_palette())  # Qt couldn't switch itself; set the colours
-    except Exception:
-        pass
+    light = app.palette().window().color().lightness() > 128
+    dark = hints.colorScheme() == Qt.ColorScheme.Dark
+    if light and not dark:
+        try:  # ask the desktop portal, which every modern desktop answers
+            from PySide6.QtDBus import QDBusConnection, QDBusMessage
+            msg = QDBusMessage.createMethodCall(
+                "org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop",
+                "org.freedesktop.portal.Settings", "ReadOne")
+            msg.setArguments(["org.freedesktop.appearance", "color-scheme"])
+            reply = QDBusConnection.sessionBus().call(msg, timeout=1000)
+            value = reply.arguments()[0] if reply.arguments() else None
+            while hasattr(value, "variant"):  # unwrap QDBusVariant
+                value = value.variant()
+            dark = value == 1  # 1 = prefer dark
+        except Exception:
+            crash.log.exception("theme: couldn't ask the desktop about dark mode")
+    crash.log.info("theme: desktop %s, colours %s", "dark" if dark else "light",
+                   "light" if light else "dark")
+    if dark and light:
+        app.setPalette(dark_palette())
 
 
 def dark_palette():
